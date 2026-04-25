@@ -112,8 +112,15 @@ export function useSpeechSynthesis() {
     if (voicesRef.current.length > 0) {
       doSpeak();
     } else {
-      // Voices not loaded yet — queue until voiceschanged fires
+      // Voices not loaded yet — queue until voiceschanged fires.
+      // Fallback: if voiceschanged never fires (iOS Safari quirk), speak anyway after 2s.
       pendingSpeakRef.current = doSpeak;
+      setTimeout(() => {
+        if (pendingSpeakRef.current === doSpeak) {
+          pendingSpeakRef.current = null;
+          doSpeak();
+        }
+      }, 2000);
     }
   }, []);
 

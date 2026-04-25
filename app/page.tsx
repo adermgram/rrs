@@ -11,20 +11,17 @@ import { SCHOOL_NAME, RECEPTIONIST_NAME } from "@/lib/schoolData";
 
 type AppState = "idle" | "listening" | "thinking" | "speaking";
 
-function getGreeting() {
+function buildWelcome() {
   const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
+  const greeting = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  return `${greeting}! Welcome to ${SCHOOL_NAME}. I'm ${RECEPTIONIST_NAME}, your virtual receptionist. How can I help you today?`;
 }
 
-const WELCOME_MESSAGE = `${getGreeting()}! Welcome to ${SCHOOL_NAME}. I'm ${RECEPTIONIST_NAME}, your virtual receptionist. How can I help you today?`;
-
 export default function ReceptionistPage() {
+  const [started, setStarted] = useState(false);
   const [appState, setAppState] = useState<AppState>("idle");
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamingText, setStreamingText] = useState("");
-  const [hasGreeted, setHasGreeted] = useState(false);
   const [textInput, setTextInput] = useState("");
   const isProcessingRef = useRef(false);
 
@@ -102,16 +99,39 @@ export default function ReceptionistPage() {
     [messages, speak]
   );
 
-  useEffect(() => {
-    if (hasGreeted) return;
-    setHasGreeted(true);
-    const timer = setTimeout(() => {
-      setMessages([{ role: "assistant", content: WELCOME_MESSAGE }]);
+  // Called when the user taps "Begin" — must happen inside a user-gesture handler
+  // so mobile browsers unlock the audio engine before we try to speak.
+  const handleStart = useCallback(() => {
+    setStarted(true);
+
+    if (!("speechSynthesis" in window)) {
+      // No TTS — just show the text greeting
+      const welcome = buildWelcome();
+      setMessages([{ role: "assistant", content: welcome }]);
+      return;
+    }
+
+    // Step 1: speak a near-silent utterance *synchronously in this event handler*
+    // to unlock the iOS / Android audio engine.
+    window.speechSynthesis.cancel();
+    const unlock = new SpeechSynthesisUtterance(" ");
+    unlock.volume = 0.01;
+
+    const playWelcome = () => {
+      const welcome = buildWelcome();
+      setMessages([{ role: "assistant", content: welcome }]);
       setAppState("speaking");
-      speak(WELCOME_MESSAGE, () => setAppState("idle"));
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [hasGreeted, speak]);
+      speak(welcome, () => setAppState("idle"));
+    };
+
+    unlock.onend = playWelcome;
+    // Fallback: if onend never fires (some Android builds), just play after 400 ms
+    unlock.onerror = playWelcome;
+    const fallback = setTimeout(playWelcome, 400);
+    unlock.onend = () => { clearTimeout(fallback); playWelcome(); };
+
+    window.speechSynthesis.speak(unlock);
+  }, [speak]);
 
   const avatarState: "idle" | "listening" | "thinking" | "speaking" =
     appState === "listening" ? "listening"
@@ -156,20 +176,93 @@ export default function ReceptionistPage() {
   };
 
   const isBusy = appState === "thinking";
-
   const micColor = appState === "listening" ? "#3b82f6" : "#f59e0b";
+  const bgStyle = { background: "linear-gradient(160deg, #060d1f 0%, #0a1628 50%, #060d1f 100%)" };
 
+  // ── Tap-to-start screen ──────────────────────────────────────────────────
+  if (!started) {
+    return (
+      <main
+        className="h-dvh flex flex-col items-center justify-center gap-8 px-6"
+        style={bgStyle}
+      >
+        {/* Pulsing rings */}
+        <div className="relative flex items-center justify-center">
+          {[1, 2, 3].map((i) => (
+            <motion.div
+              key={i}
+              className="absolute rounded-full border border-amber-500/20"
+              animate={{ scale: [1, 2.5], opacity: [0.4, 0] }}
+              transition={{ duration: 2.5, repeat: Infinity, delay: i * 0.7, ease: "easeOut" }}
+              style={{ width: 80, height: 80 }}
+            />
+          ))}
+
+          {/* School icon */}
+          <motion.div
+            className="w-20 h-20 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-4xl z-10"
+            animate={{ scale: [1, 1.05, 1] }}
+            transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+          >
+            🎓
+          </motion.div>
+        </div>
+
+        {/* School name + subtitle */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, delay: 0.2 }}
+          className="text-center"
+        >
+          <h1 className="text-white font-bold text-xl md:text-2xl">{SCHOOL_NAME}</h1>
+          <p className="text-amber-400/70 text-sm mt-1">
+            {RECEPTIONIST_NAME} · AI Receptionist · Ready
+          </p>
+        </motion.div>
+
+        {/* Tap to begin button */}
+        <motion.button
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.5, delay: 0.4 }}
+          whileTap={{ scale: 0.95 }}
+          onClick={handleStart}
+          className="flex items-center gap-3 px-8 py-4 rounded-2xl text-white font-semibold text-lg touch-manipulation"
+          style={{
+            background: "linear-gradient(135deg, #f59e0b33, #f59e0b11)",
+            border: "1.5px solid #f59e0b66",
+            boxShadow: "0 0 40px #f59e0b22",
+          }}
+        >
+          <span className="text-2xl">📞</span>
+          <span>Tap to begin</span>
+        </motion.button>
+
+        <motion.p
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.8 }}
+          className="text-white/20 text-xs text-center"
+        >
+          Works best in Chrome or Edge
+        </motion.p>
+      </main>
+    );
+  }
+
+  // ── Main receptionist screen ─────────────────────────────────────────────
   return (
     <main
       className="h-dvh flex flex-col overflow-hidden md:h-auto md:min-h-screen md:overflow-auto md:justify-between md:py-10"
-      style={{ background: "linear-gradient(160deg, #060d1f 0%, #0a1628 50%, #060d1f 100%)" }}
+      style={bgStyle}
     >
-      {/* ── Header ── */}
+      {/* Header */}
       <motion.header
         initial={{ opacity: 0, y: -16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
-        className="shrink-0 flex items-center justify-between px-4 pt-4 pb-3 md:px-6 md:pt-6"
+        className="shrink-0 flex items-center justify-between px-4 pt-4 pb-3 md:px-6 md:pt-0 md:max-w-xl md:mx-auto md:w-full"
         style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}
       >
         <div className="flex items-center gap-3">
@@ -187,12 +280,12 @@ export default function ReceptionistPage() {
         </div>
       </motion.header>
 
-      {/* ── Avatar + Waveform ── */}
+      {/* Avatar + Waveform */}
       <motion.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.6, delay: 0.15 }}
-        className="shrink-0 flex flex-col items-center gap-3 py-3 md:py-5"
+        transition={{ duration: 0.6, delay: 0.1 }}
+        className="shrink-0 flex flex-col items-center gap-3 py-3 md:py-0 md:my-6"
       >
         <Avatar state={avatarState} />
         <Waveform
@@ -205,9 +298,7 @@ export default function ReceptionistPage() {
         />
       </motion.div>
 
-      {/* ── Chat history ──
-           Mobile: flex-1 grows + scrolls in place
-           Desktop: natural height, max-h-64, then scrolls  ── */}
+      {/* Chat history */}
       <div className="flex-1 min-h-0 overflow-y-auto md:flex-none md:max-h-64 md:overflow-y-auto w-full md:max-w-xl md:mx-auto">
         <AnimatePresence>
           {(messages.length > 0 || streamingText) && (
@@ -218,21 +309,18 @@ export default function ReceptionistPage() {
         </AnimatePresence>
       </div>
 
-      {/* ── Controls (pinned to bottom) ── */}
+      {/* Controls */}
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.3 }}
-        className="shrink-0 flex flex-col gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6"
+        transition={{ duration: 0.5, delay: 0.2 }}
+        className="shrink-0 flex flex-col gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-0 md:max-w-xl md:mx-auto md:w-full"
         style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
       >
-        {/* Quick actions */}
         <QuickActions onSelect={sendMessage} disabled={isBusy} />
 
-        {/* Mic + text input */}
         <div className="flex items-center gap-2.5">
           <motion.button
-            whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.92 }}
             onClick={handleMicClick}
             disabled={isBusy}
@@ -258,7 +346,6 @@ export default function ReceptionistPage() {
             />
             <motion.button
               type="submit"
-              whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.94 }}
               disabled={isBusy || !textInput.trim()}
               className="shrink-0 px-4 py-3 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 hover:bg-amber-500/30 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-sm font-medium touch-manipulation"
